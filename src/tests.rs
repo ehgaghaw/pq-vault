@@ -12,6 +12,8 @@ mod tests {
 
     const PROGRAM: &str = "target/deploy/solana_winternitz_vault";
     const VAULT_LAMPORTS: u64 = 100_000_000;
+    // Above the rent-exempt minimum, which a new account must receive to exist.
+    const SPLIT_LAMPORTS: u64 = 1_337_000;
 
     // Test-only byte source so each test gets its own keys and salts. Not for real keys.
     fn rng(seed: u64) -> impl FnMut(&mut [u8]) -> Result<(), SigningError> {
@@ -227,8 +229,8 @@ mod tests {
         let split = Vault::new(3).address;
         let refund = Vault::new(4).address;
 
-        let signature = vault.sign_split(1337, &split, &refund);
-        let split_vault_instruction = vault.split(&signature, 1337, &split, &refund);
+        let signature = vault.sign_split(SPLIT_LAMPORTS, &split, &refund);
+        let split_vault_instruction = vault.split(&signature, SPLIT_LAMPORTS, &split, &refund);
 
         let mollusk = Mollusk::new(&program_id(), PROGRAM);
         let accounts = vec![
@@ -240,8 +242,8 @@ mod tests {
 
         assert!(result.raw_result.is_ok(), "{:?}", result.raw_result);
         assert_eq!(lamports(&result, &vault.address), 0);
-        assert_eq!(lamports(&result, &split), 1337);
-        assert_eq!(lamports(&result, &refund), VAULT_LAMPORTS - 1337);
+        assert_eq!(lamports(&result, &split), SPLIT_LAMPORTS);
+        assert_eq!(lamports(&result, &refund), VAULT_LAMPORTS - SPLIT_LAMPORTS);
         eprintln!("split: {} CU", result.compute_units_consumed);
 
         // Ensure our transaction isn't oversized
@@ -289,8 +291,8 @@ mod tests {
             (refund, system_account(0)),
         ];
 
-        let signature = vault.sign_split(1337, &split, &refund);
-        let good = vault.split(&signature, 1337, &split, &refund);
+        let signature = vault.sign_split(SPLIT_LAMPORTS, &split, &refund);
+        let good = vault.split(&signature, SPLIT_LAMPORTS, &split, &refund);
 
         // One flipped bit in the salt, in the first and last chain element, in the
         // public key (leaf and parameter) and in the bump.
@@ -309,13 +311,13 @@ mod tests {
         refused(&mollusk.process_instruction(&long, &accounts), &accounts);
 
         // A valid signature from another key, with that key's own public key and bump
-        let forged = other.sign_split(1337, &split, &refund);
-        let mut bad = other.split(&forged, 1337, &split, &refund);
+        let forged = other.sign_split(SPLIT_LAMPORTS, &split, &refund);
+        let mut bad = other.split(&forged, SPLIT_LAMPORTS, &split, &refund);
         bad.accounts[0] = AccountMeta::new(vault.address, false);
         refused(&mollusk.process_instruction(&bad, &accounts), &accounts);
 
         // A valid signature from another key presented with this vault's public key
-        let bad = vault.split(&forged, 1337, &split, &refund);
+        let bad = vault.split(&forged, SPLIT_LAMPORTS, &split, &refund);
         refused(&mollusk.process_instruction(&bad, &accounts), &accounts);
 
         // The same for close
@@ -378,15 +380,15 @@ mod tests {
             refused(&mollusk.process_instruction(instruction, &ordered), &ordered);
         };
 
-        let signature = vault.sign_split(1337, &split, &refund);
+        let signature = vault.sign_split(SPLIT_LAMPORTS, &split, &refund);
 
         // A different amount
-        for amount in [0, 1336, 1338, VAULT_LAMPORTS] {
+        for amount in [0, SPLIT_LAMPORTS - 1, SPLIT_LAMPORTS + 1, VAULT_LAMPORTS] {
             run(&vault.split(&signature, amount, &split, &refund));
         }
         // A different split account, a different refund account, the two swapped
         for (s, r) in [(&thief, &refund), (&split, &thief), (&refund, &split)] {
-            run(&vault.split(&signature, 1337, s, r));
+            run(&vault.split(&signature, SPLIT_LAMPORTS, s, r));
         }
 
         // A close signature cannot pay a different account
@@ -397,7 +399,7 @@ mod tests {
         for to in [&split, &refund, &thief] {
             run(&vault.close(&signature, to));
         }
-        run(&vault.split(&close_signature, 1337, &split, &refund));
+        run(&vault.split(&close_signature, SPLIT_LAMPORTS, &split, &refund));
         run(&vault.split(&close_signature, 0, &thief, &refund));
     }
 
@@ -441,8 +443,8 @@ mod tests {
             (refund, system_account(0)),
         ];
 
-        let signature = vault.sign_split(1337, &split, &refund);
-        let instruction = vault.split(&signature, 1337, &split, &refund);
+        let signature = vault.sign_split(SPLIT_LAMPORTS, &split, &refund);
+        let instruction = vault.split(&signature, SPLIT_LAMPORTS, &split, &refund);
         let first = mollusk.process_instruction(&instruction, &accounts);
         assert!(first.raw_result.is_ok(), "{:?}", first.raw_result);
 
