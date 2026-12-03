@@ -83,7 +83,7 @@ fn common(k: &Key, seed: u32) -> String {
         hex(&k.parameter),
         hex(&k.pubkey),
         hex(&k.hash),
-        k.vault,
+        hex(k.vault.as_ref()),
         k.bump,
         hex(&[&[0u8][..], &k.hash, &[k.bump]].concat()),
     )
@@ -139,7 +139,7 @@ fn main() {
     }
     println!(
         "{{\"library\":\"solana-winternitz 0.3.0\",\"program_id\":\"{}\",\"vectors\":[\n{}\n]}}",
-        Address::new_from_array(PROGRAM_ID),
+        hex(&PROGRAM_ID),
         out.join(",\n")
     );
 }
