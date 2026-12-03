@@ -139,6 +139,23 @@ mod tests {
             .lamports
     }
 
+    // A closed vault is left with zero lamports, and the network deletes accounts
+    // with zero lamports when the transaction ends. Model that between instructions.
+    fn purge_closed(accounts: &[(Address, Account)], vault: &Address) -> Vec<(Address, Account)> {
+        accounts
+            .iter()
+            .map(|(address, account)| {
+                if address == vault {
+                    assert_eq!(account.lamports, 0);
+                    assert!(account.data.is_empty());
+                    (*address, Account::default())
+                } else {
+                    (*address, account.clone())
+                }
+            })
+            .collect()
+    }
+
     fn refused(result: &InstructionResult, accounts: &[(Address, Account)]) {
         assert!(result.raw_result.is_err(), "the instruction was accepted");
         assert_eq!(result.resulting_accounts, accounts, "accounts changed");
@@ -448,20 +465,13 @@ mod tests {
         let first = mollusk.process_instruction(&instruction, &accounts);
         assert!(first.raw_result.is_ok(), "{:?}", first.raw_result);
 
-        // The vault is closed: it holds nothing and belongs to the System Program
-        let closed = &first
-            .resulting_accounts
-            .iter()
-            .find(|(a, _)| a == &vault.address)
-            .unwrap()
-            .1;
-        assert_eq!(closed.lamports, 0);
-        assert_eq!(closed.owner, Address::default());
+        // The vault is closed: it holds nothing, so the network deletes it
+        let after = purge_closed(&first.resulting_accounts, &vault.address);
 
         // Sending the same instruction again is refused and moves nothing
-        let replay = mollusk.process_instruction(&instruction, &first.resulting_accounts);
+        let replay = mollusk.process_instruction(&instruction, &after);
         eprintln!("replay of a spent split: {:?}", replay.raw_result);
-        refused(&replay, &first.resulting_accounts);
+        refused(&replay, &after);
 
         // The same for close
         let vault = Vault::new(21);
@@ -473,9 +483,10 @@ mod tests {
         let instruction = vault.close(&signature, &refund);
         let first = mollusk.process_instruction(&instruction, &accounts);
         assert!(first.raw_result.is_ok(), "{:?}", first.raw_result);
-        let replay = mollusk.process_instruction(&instruction, &first.resulting_accounts);
+        let after = purge_closed(&first.resulting_accounts, &vault.address);
+        let replay = mollusk.process_instruction(&instruction, &after);
         eprintln!("replay of a spent close: {:?}", replay.raw_result);
-        assert_eq!(replay.resulting_accounts, first.resulting_accounts);
+        assert_eq!(replay.resulting_accounts, after);
     }
 
     #[test]
@@ -492,7 +503,7 @@ mod tests {
         let signature = vault.sign_close(&refund);
         let first = mollusk.process_instruction(&vault.close(&signature, &refund), &accounts);
         assert!(first.raw_result.is_ok(), "{:?}", first.raw_result);
-        let closed = first.resulting_accounts[0].clone();
+        let closed = purge_closed(&first.resulting_accounts, &vault.address)[0].clone();
 
         // The spent signature cannot be pointed at anyone else
         let after = vec![closed.clone(), (thief, system_account(0))];
