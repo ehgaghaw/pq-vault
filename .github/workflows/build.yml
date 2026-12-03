@@ -74,4 +74,4 @@ jobs:
             solana program close "$(solana-keygen pubkey "$K/buffer.json")" -u devnet --keypair "$K/deployer.json" --recipient "$(solana-keygen pubkey "$K/deployer.json")" > /dev/null 2>&1 && echo "upload account closed, SOL returned to the deployer" || true
             exit 1
           fi
-          solana program show -u devnet "$PROGRAM_ID"
+          solana program show -u devnet "$PROGRAM_ID" --keypair "$K/deployer.json"
