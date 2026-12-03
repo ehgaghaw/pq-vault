@@ -14,6 +14,19 @@ on:
 env:
   SOLANA_VERSION: v4.4.2
 jobs:
+  vectors:
+    # Test vectors from the Rust library, for checking the TypeScript client.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo run --release --manifest-path vectors/Cargo.toml > vectors.json
+      - run: sha256sum vectors.json && head -c 300 vectors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vectors
+          path: |
+            vectors.json
+            vectors/Cargo.lock
   build:
     runs-on: ubuntu-22.04
     steps:

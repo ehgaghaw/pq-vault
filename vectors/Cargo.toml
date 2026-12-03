@@ -1,0 +1,14 @@
+# Test vectors from the Rust library, for checking the TypeScript client byte for byte.
+# A separate crate: it is never part of the on-chain program build.
+[package]
+name = "pq-vault-vectors"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+sha2 = "0.10"
+solana-address = { version = "2.6.1", features = ["curve25519"] }
+solana-winternitz = { version = "=0.3.0", features = ["sign"] }
