@@ -1,5 +1,6 @@
-# Builds the vault program with a pinned toolchain, runs the repo's own tests,
-# and (only when started by hand with deploy=devnet) deploys it to devnet.
+# Builds the vault program with a pinned toolchain in the newest program format
+# (SBPF v3), runs the tests, and (only when started by hand with deploy=devnet)
+# deploys it to devnet. No key or recovery phrase is ever written to the log.
 name: build
 on:
   push:
@@ -19,38 +20,58 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Solana tools (pinned)
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)" > /dev/null
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - name: Versions
-        run: solana --version && cargo-build-sbf --version && rustc --version && (cargo-build-sbf --help | grep -i -A6 "arch" || true)
-      - name: Build program
-        run: cargo build-sbf -- --locked
+        run: solana --version && cargo-build-sbf --version && rustc --version
+      - name: Build program (SBPF v3)
+        run: |
+          set -o pipefail
+          cargo build-sbf --arch v3 2>&1 | tee build.log
+          # A stack frame over the limit is only a warning at build time but a crash on chain.
+          ! grep -q 'overflows the maximum allowed frame space' build.log
       - name: Program hash
         run: |
           sha256sum target/deploy/solana_winternitz_vault.so
           ls -l target/deploy/solana_winternitz_vault.so
           od -A d -t x4 -j 48 -N 4 target/deploy/solana_winternitz_vault.so
-      - name: Run the repo's tests
-        run: SBF_OUT_DIR="$PWD/target/deploy" cargo test --locked -- --nocapture
+      - name: Run the tests
+        run: SBF_OUT_DIR="$PWD/target/deploy" cargo test -- --nocapture --test-threads=1
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: program
-          path: target/deploy/solana_winternitz_vault.so
+          path: |
+            target/deploy/solana_winternitz_vault.so
+            Cargo.lock
+      - name: Cargo.lock is committed and unchanged
+        run: git diff --exit-code --stat Cargo.lock
       - name: Deploy to devnet
         if: github.event_name == 'workflow_dispatch' && inputs.deploy == 'devnet'
         env:
           PROGRAM_KEYPAIR: ${{ secrets.PROGRAM_KEYPAIR }}
           DEPLOYER_KEYPAIR: ${{ secrets.DEPLOYER_KEYPAIR }}
         run: |
+          set +x
           umask 077
           K="$(mktemp -d)"
+          trap 'rm -rf "$K"' EXIT
           printf '%s' "$PROGRAM_KEYPAIR" > "$K/program.json"
           printf '%s' "$DEPLOYER_KEYPAIR" > "$K/deployer.json"
-          trap 'rm -rf "$K"' EXIT
+          # Our own upload-account key, so the CLI never generates one and never prints a recovery phrase.
+          solana-keygen new --no-bip39-passphrase --silent --force -o "$K/buffer.json" > /dev/null 2>&1
           PROGRAM_ID="$(solana-keygen pubkey "$K/program.json")"
           grep -q "// $PROGRAM_ID" src/lib.rs || { echo "program key does not match the ID declared in src/lib.rs"; exit 1; }
           echo "deployer: $(solana-keygen pubkey "$K/deployer.json")  balance: $(solana balance -u devnet "$K/deployer.json")"
-          solana program deploy target/deploy/solana_winternitz_vault.so \
-            --url devnet --keypair "$K/deployer.json" --program-id "$K/program.json" \
-            --upgrade-authority "$K/deployer.json" --use-rpc --max-sign-attempts 20
+          if solana program deploy target/deploy/solana_winternitz_vault.so \
+              --url devnet --keypair "$K/deployer.json" --program-id "$K/program.json" \
+              --buffer "$K/buffer.json" --upgrade-authority "$K/deployer.json" \
+              --use-rpc --max-sign-attempts 20 > "$K/out.txt" 2>&1; then
+            grep -E "^(Program Id|Signature):" "$K/out.txt" || true
+          else
+            # Print only error lines, never anything that could be a key or phrase.
+            grep -i -E "error|failed|invoke|success|sbpf|insufficient" "$K/out.txt" | grep -v -i "phrase" | head -30 || true
+            solana program close "$(solana-keygen pubkey "$K/buffer.json")" -u devnet --keypair "$K/deployer.json" --recipient "$(solana-keygen pubkey "$K/deployer.json")" > /dev/null 2>&1 && echo "upload account closed, SOL returned to the deployer" || true
+            exit 1
+          fi
           solana program show -u devnet "$PROGRAM_ID"

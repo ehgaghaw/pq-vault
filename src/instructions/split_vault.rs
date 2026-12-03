@@ -1,23 +1,26 @@
 use arrayref::array_refs;
 use pinocchio::{account_info::AccountInfo, program_error::ProgramError, ProgramResult};
-use solana_winternitz::signature::WinternitzSignature;
+use solana_winternitz::{Signature, VerifyingKey, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 
 pub struct SplitVault {
-    signature: WinternitzSignature,
+    signature: Signature,
+    pubkey: VerifyingKey,
     amount: u64,
     bump: [u8; 1],
 }
 
 impl SplitVault {
     pub fn deserialize(bytes: &[u8]) -> Result<Self, ProgramError> {
-        let data: [u8; 905] = bytes
+        let data: [u8; SIGNATURE_LEN + PUBLIC_KEY_LEN + 9] = bytes
             .try_into()
             .map_err(|_| ProgramError::InvalidInstructionData)?;
 
-        let (signature_bytes, amount_bytes, bump) = array_refs![&data, 896, 8, 1];
+        let (signature_bytes, pubkey_bytes, amount_bytes, bump) =
+            array_refs![&data, SIGNATURE_LEN, PUBLIC_KEY_LEN, 8, 1];
 
         Ok(Self {
-            signature: WinternitzSignature::from(*signature_bytes),
+            signature: Signature::from_bytes(signature_bytes),
+            pubkey: VerifyingKey::from_bytes(pubkey_bytes),
             amount: u64::from_le_bytes(*amount_bytes),
             bump: *bump,
         })
@@ -35,8 +38,14 @@ impl SplitVault {
         message[8..40].clone_from_slice(split.key());
         message[40..].clone_from_slice(refund.key());
 
-        // Recover our pubkey hash from the signature
-        let hash = self.signature.recover_pubkey(&message).merklize();
+        // Verify the signature over the digest of our Split message
+        let digest = solana_nostd_sha256::hashv(&[message.as_ref()]);
+        self.pubkey
+            .verify(&digest, &self.signature)
+            .map_err(|_| ProgramError::MissingRequiredSignature)?;
+
+        // Hash our pubkey
+        let hash = solana_nostd_sha256::hashv(&[self.pubkey.as_bytes().as_ref()]);
 
         // Fast PDA equivalence check
         if solana_nostd_sha256::hashv(&[
