@@ -1,0 +1,55 @@
+# Builds the vault program with a pinned toolchain, runs the repo's own tests,
+# and (only when started by hand with deploy=devnet) deploys it to devnet.
+name: build
+on:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Type devnet to deploy after the tests pass"
+        required: false
+        default: ""
+env:
+  SOLANA_VERSION: v2.1.21
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Solana tools (pinned)
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Versions
+        run: solana --version && cargo-build-sbf --version && rustc --version
+      - name: Build program
+        run: cargo build-sbf -- --locked
+      - name: Program hash
+        run: |
+          sha256sum target/deploy/solana_winternitz_vault.so
+          ls -l target/deploy/solana_winternitz_vault.so
+      - name: Run the repo's tests
+        run: SBF_OUT_DIR="$PWD/target/deploy" cargo test --locked -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: target/deploy/solana_winternitz_vault.so
+      - name: Deploy to devnet
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy == 'devnet'
+        env:
+          PROGRAM_KEYPAIR: ${{ secrets.PROGRAM_KEYPAIR }}
+          DEPLOYER_KEYPAIR: ${{ secrets.DEPLOYER_KEYPAIR }}
+        run: |
+          umask 077
+          K="$(mktemp -d)"
+          printf '%s' "$PROGRAM_KEYPAIR" > "$K/program.json"
+          printf '%s' "$DEPLOYER_KEYPAIR" > "$K/deployer.json"
+          trap 'rm -rf "$K"' EXIT
+          PROGRAM_ID="$(solana-keygen pubkey "$K/program.json")"
+          grep -q "// $PROGRAM_ID" src/lib.rs || { echo "program key does not match the ID declared in src/lib.rs"; exit 1; }
+          echo "deployer: $(solana-keygen pubkey "$K/deployer.json")  balance: $(solana balance -u devnet "$K/deployer.json")"
+          solana program deploy target/deploy/solana_winternitz_vault.so \
+            --url devnet --keypair "$K/deployer.json" --program-id "$K/program.json" \
+            --upgrade-authority "$K/deployer.json" --use-rpc --max-sign-attempts 20
+          solana program show -u devnet "$PROGRAM_ID"
