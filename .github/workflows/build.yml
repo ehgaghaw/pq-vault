@@ -11,7 +11,7 @@ on:
         required: false
         default: ""
 env:
-  SOLANA_VERSION: v2.1.21
+  SOLANA_VERSION: v4.4.2
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -22,13 +22,14 @@ jobs:
           sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - name: Versions
-        run: solana --version && cargo-build-sbf --version && rustc --version
+        run: solana --version && cargo-build-sbf --version && rustc --version && (cargo-build-sbf --help | grep -i -A6 "arch" || true)
       - name: Build program
         run: cargo build-sbf -- --locked
       - name: Program hash
         run: |
           sha256sum target/deploy/solana_winternitz_vault.so
           ls -l target/deploy/solana_winternitz_vault.so
+          od -A d -t x4 -j 48 -N 4 target/deploy/solana_winternitz_vault.so
       - name: Run the repo's tests
         run: SBF_OUT_DIR="$PWD/target/deploy" cargo test --locked -- --nocapture
       - uses: actions/upload-artifact@v4
