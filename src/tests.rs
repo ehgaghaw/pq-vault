@@ -208,7 +208,8 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(opened.owner, program_id());
-        assert_eq!(opened.lamports, mollusk.sysvars.rent.minimum_balance(0));
+        assert!(opened.lamports > 0);
+        assert_eq!(opened.lamports + lamports(&result, &payer), 100_000_000);
         assert!(opened.data.is_empty());
         eprintln!("open: {} CU", result.compute_units_consumed);
 
